@@ -1,0 +1,99 @@
+{
+  "kanvas": 1,
+  "title": "Dummy service (factory pilot)",
+  "groups": [
+    {
+      "id": "QA",
+      "name": "Quality"
+    },
+    {
+      "id": "FT",
+      "name": "Features"
+    },
+    {
+      "id": "DB",
+      "name": "Data"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "QA-01",
+      "title": "Regression test for VAT rounding",
+      "state": "done",
+      "group": "QA",
+      "at": "2026-12-17T09:00:27Z",
+      "by": "opencode-discover",
+      "desc": "VAT on any amount rounds to the cent, half up, as on an invoice\n\n- **Output:** Parameterized vat_cents tests covering the .5 edge cases\n- **Risk:** `tier-1-auto`\n- **Done when:** cmd: make check; check: the case 50 cents -> 11 VAT is covered\n\n```factory-contract\n{\"goal\": \"VAT on any amount rounds to the cent, half up, as on an invoice\", \"inputs\": [\"src/dummy_service/money.py\", \"tests/test_money.py\"], \"output\": \"Parameterized vat_cents tests covering the .5 edge cases\", \"constraints\": [\"Do not change the signature of vat_cents\", \"Do not touch production code if the tests already pass\"], \"done_when\": [\"cmd: make check\", \"check: the case 50 cents -> 11 VAT is covered\"], \"reversibility_tier\": \"tier-1-auto\"}\n```",
+      "notes": [
+        {
+          "at": "2026-12-17T09:00:44Z",
+          "by": "opencode",
+          "text": "The .5-cent edge cases already pass: tests in `tests/test_money.py`. The tier-1 PR merged on its own with green CI."
+        },
+        {
+          "at": "2026-12-17T09:00:44Z",
+          "by": "human",
+          "text": "Accepted."
+        }
+      ]
+    },
+    {
+      "id": "QA-02",
+      "title": "Document the order business rules",
+      "state": "todo",
+      "group": "QA",
+      "deps": [
+        "QA-01"
+      ],
+      "at": "2026-12-17T09:00:27Z",
+      "by": "opencode-discover",
+      "desc": "Anyone, person or agent, can understand the order rules without reading the code\n\n- **Output:** docs/business-rules.md with every rule linked to the test that covers it\n- **Risk:** `tier-1-auto`\n- **Done when:** cmd: make check; check: every rule in docs/business-rules.md links to a test that exists\n\n```factory-contract\n{\"goal\": \"Anyone, person or agent, can understand the order rules without reading the code\", \"inputs\": [\"src/dummy_service/domain.py\", \"src/dummy_service/service.py\", \"tests/\"], \"output\": \"docs/business-rules.md with every rule linked to the test that covers it\", \"constraints\": [\"Documentation only\", \"Every rule cites an existing test; if one is missing, note it as a gap and do not invent it\"], \"done_when\": [\"cmd: make check\", \"check: every rule in docs/business-rules.md links to a test that exists\"], \"reversibility_tier\": \"tier-1-auto\"}\n```"
+    },
+    {
+      "id": "QA-03",
+      "title": "Property tests for order totals",
+      "state": "todo",
+      "group": "QA",
+      "deps": [
+        "QA-02"
+      ],
+      "yolo": true,
+      "at": "2026-12-17T09:00:27Z",
+      "by": "opencode-discover",
+      "desc": "Guarantee that total = subtotal + VAT and that adding lines never lowers the total, for any combination\n\n- **Output:** tests/test_totals_properties.py with deterministically generated cases (fixed seed, no new dependencies)\n- **Risk:** `tier-1-auto`\n- **Done when:** cmd: make check; cmd: python -m pytest tests/test_totals_properties.py -q\n\n```factory-contract\n{\"goal\": \"Guarantee that total = subtotal + VAT and that adding lines never lowers the total, for any combination\", \"inputs\": [\"src/dummy_service/domain.py\", \"docs/business-rules.md\"], \"output\": \"tests/test_totals_properties.py with deterministically generated cases (fixed seed, no new dependencies)\", \"constraints\": [\"Tests only\", \"No new dependencies\", \"Do not edit existing tests\"], \"done_when\": [\"cmd: make check\", \"cmd: python -m pytest tests/test_totals_properties.py -q\"], \"reversibility_tier\": \"tier-1-auto\"}\n```"
+    },
+    {
+      "id": "FT-01",
+      "title": "Percentage discount coupons",
+      "state": "proposed",
+      "group": "FT",
+      "at": "2026-12-17T09:00:27Z",
+      "by": "opencode-discover",
+      "desc": "Allow a 1-50% coupon to be applied to a draft order, before VAT\n\n- **Output:** Order.apply_coupon + use case + rounding and limit tests\n- **Risk:** `tier-2-review`\n- **Done when:** cmd: make check; check: a 10.00 EUR order with a 15% coupon totals 10.29 EUR with VAT\n\n```factory-contract\n{\"goal\": \"Allow a 1-50% coupon to be applied to a draft order, before VAT\", \"inputs\": [\"src/dummy_service/domain.py\", \"src/dummy_service/service.py\"], \"output\": \"Order.apply_coupon + use case + rounding and limit tests\", \"constraints\": [\"Amounts stay in integer cents\", \"One coupon per order\", \"Do not change the VAT calculation\"], \"done_when\": [\"cmd: make check\", \"check: a 10.00 EUR order with a 15% coupon totals 10.29 EUR with VAT\"], \"reversibility_tier\": \"tier-2-review\"}\n```"
+    },
+    {
+      "id": "FT-02",
+      "title": "Per-customer credit limits from configuration",
+      "state": "todo",
+      "group": "FT",
+      "deps": [
+        "FT-01"
+      ],
+      "at": "2026-12-17T09:00:27Z",
+      "by": "opencode-discover",
+      "desc": "Load credit limits from a JSON file instead of passing them in code\n\n- **Output:** Validated limit loader + tests for invalid files\n- **Risk:** `tier-2-review`\n- **Done when:** cmd: make check; check: a file with a negative limit is rejected, naming the customer\n\n```factory-contract\n{\"goal\": \"Load credit limits from a JSON file instead of passing them in code\", \"inputs\": [\"src/dummy_service/service.py\"], \"output\": \"Validated limit loader + tests for invalid files\", \"constraints\": [\"No new dependencies\", \"Clear errors naming the customer and the invalid field\"], \"done_when\": [\"cmd: make check\", \"check: a file with a negative limit is rejected, naming the customer\"], \"reversibility_tier\": \"tier-2-review\"}\n```"
+    },
+    {
+      "id": "DB-01",
+      "title": "Persist orders in SQLite with an initial migration",
+      "state": "proposed",
+      "group": "DB",
+      "deps": [
+        "FT-02"
+      ],
+      "at": "2026-12-17T09:00:27Z",
+      "by": "opencode-discover",
+      "desc": "Orders survive a service restart\n\n- **Output:** SqliteOrderRepository + migrations/001_orders.sql + tests against a temporary database\n- **Risk:** `tier-3-human`\n- **Done when:** cmd: make check; check: create an order, restart the service, and read it back\n\n```factory-contract\n{\"goal\": \"Orders survive a service restart\", \"inputs\": [\"src/dummy_service/repository.py\"], \"output\": \"SqliteOrderRepository + migrations/001_orders.sql + tests against a temporary database\", \"constraints\": [\"The domain does not import sqlite3 (the architecture rule checks this)\", \"The migration is additive only\"], \"done_when\": [\"cmd: make check\", \"check: create an order, restart the service, and read it back\"], \"reversibility_tier\": \"tier-3-human\"}\n```"
+    }
+  ]
+}

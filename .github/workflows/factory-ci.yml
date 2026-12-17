@@ -1,0 +1,31 @@
+# Deterministic checks: CI replaces your manual review.
+# The project must provide "make check" (tests + coverage + lint + types + whatever applies).
+name: factory-ci
+
+on:
+  pull_request:
+  push:
+    branches: [master, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: factory-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Valid Kanvas board and tasks with contracts
+        run: .factory/run kanvas_sync validate
+      - name: Layered architecture
+        run: .factory/run architecture
+      - name: Project checks
+        run: make check

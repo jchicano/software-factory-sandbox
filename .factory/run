@@ -1,0 +1,13 @@
+#!/bin/sh
+# Run a module of the factory's vendored engine, with nothing to install:
+#   .factory/run risk_gate --base origin/master
+#   .factory/run kanvas_sync ready
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+if [ $# -lt 1 ]; then
+  echo "usage: .factory/run <contract|risk_gate|kanvas_sync|architecture|ocr_gate> [arguments]" >&2
+  exit 2
+fi
+module=$1
+shift
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m "factory.$module" "$@"
