@@ -72,7 +72,9 @@ jobs:
             fetch --no-tags origin "pull/$PR/head:factory-pr-head"
       - name: Classify with the base branch policy
         id: gate
-        run: .factory/run risk_gate --base "$BASE_SHA" --head factory-pr-head --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          set -o pipefail
+          .factory/run risk_gate --base "$BASE_SHA" --head factory-pr-head --github-output "$GITHUB_OUTPUT" | tee "$RUNNER_TEMP/verdict.txt" | tee -a "$GITHUB_STEP_SUMMARY"
       # Uses the REST API directly: it works on a brand-new repository where the factory labels
       # do not exist yet, and it does not depend on gh pr edit.
       - name: Risk label
@@ -116,10 +118,18 @@ jobs:
           case "$TIER" in
             tier-1-auto) next="Merges on its own once factory-ci is green." ;;
             tier-2-review) next="Merges on its own only if factory-ci and the Open Code Review second opinion are green." ;;
-            *) next="Does not merge on its own: human sign-off required." ;;
+            *) next="Does not merge on its own: a human must review it, merge it, and accept the task in Kanvas." ;;
           esac
-          if [ "$AUTO" = "true" ]; then mode="GitHub auto-merge"; else mode="direct merge after factory-ci (auto-merge disabled)"; fi
-          body=$(printf '<!-- factory-gate -->\n### Factory gate: %s\n\n- Label: %s\n- Head commit: %s\n- Merge mode: %s\n- %s\n' "$TIER" "$LABEL" "$HEAD_SHA" "$mode" "$next")
+          if [ "$TIER" = "tier-3-human" ]; then
+            mode="human sign-off"
+          elif [ "$AUTO" = "true" ]; then
+            mode="GitHub auto-merge"
+          else
+            mode="direct merge after factory-ci (auto-merge disabled)"
+          fi
+          fence='~~~'
+          body=$(printf '<!-- factory-gate -->\n### Factory gate: %s\n\n- Label: %s\n- Head commit: %s\n- Merge mode: %s\n- %s\n\nWhy (base branch policy):\n\n%s\n%s\n%s\n' \
+            "$TIER" "$LABEL" "$HEAD_SHA" "$mode" "$next" "$fence" "$(cat "$RUNNER_TEMP/verdict.txt")" "$fence")
           id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '.[] | select(.body | startswith("<!-- factory-gate -->")) | .id' | head -n 1)
           if [ -n "$id" ]; then
             gh api --method PATCH "repos/$REPO/issues/comments/$id" -f body="$body" >/dev/null
