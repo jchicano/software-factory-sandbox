@@ -56,16 +56,20 @@ jobs:
       PR: ${{ github.event.pull_request.number }}
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Fetch the PR head (only to read its diff)
-        run: git fetch --no-tags origin "pull/$PR/head:factory-pr-head"
+        # persist-credentials is false, so authenticate this fetch explicitly: a private repo
+        # rejects an unauthenticated fetch of refs/pull/<n>/head with exit code 128.
+        run: |
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            fetch --no-tags origin "pull/$PR/head:factory-pr-head"
       - name: Classify with the base branch policy
         id: gate
         run: .factory/run risk_gate --base "$BASE_SHA" --head factory-pr-head --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -145,22 +149,22 @@ jobs:
       OCR_USE_ANTHROPIC: ${{ secrets.OCR_USE_ANTHROPIC }}
     steps:
       - name: Trusted code (base branch)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
       - name: Code under review (PR, never executed)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: pr
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: "22"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Open Code Review
@@ -184,11 +188,12 @@ jobs:
           ci=$(gh api "repos/$REPO/actions/workflows/factory-ci.yml/runs?head_sha=$head&event=pull_request&per_page=50" \
             --jq '[.workflow_runs[]] | sort_by(.created_at) | last | if . == null then "missing" elif .status != "completed" then "pending" else .conclusion end')
           if [ "$ci" != "success" ]; then echo "factory-ci is '$ci' for $head: the direct-merge job will merge when it succeeds."; exit 0; fi
-          git -C base fetch --no-tags origin "pull/$PR/head:factory-pr-head"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            -C base fetch --no-tags origin "pull/$PR/head:factory-pr-head"
           tier=$(cd base && .factory/run risk_gate --base "$BASE_SHA" --head factory-pr-head --format json | python -c 'import json, sys; print(json.load(sys.stdin)["tier"])')
           if [ "$tier" != "tier-2-review" ]; then echo "Re-classified as $tier, not merging here."; exit 0; fi
           gh pr merge "$PR" --repo "$REPO" --squash --match-head-commit "$head" --delete-branch
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: ocr-review
@@ -236,12 +241,12 @@ jobs:
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - name: Trusted code (default branch)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - name: Merge eligible pull requests for this commit
@@ -269,9 +274,11 @@ jobs:
             ci=$(ci_state "$head")
             if [ "$ci" != "success" ]; then echo "PR #$pr: factory-ci is '$ci' for $head, not merging."; continue; fi
 
-            git fetch --no-tags origin "pull/$pr/head:factory-pr-head"
+            git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+              fetch --no-tags origin "pull/$pr/head:factory-pr-head"
             base_sha=$(gh api "repos/$REPO/pulls/$pr" --jq '.base.sha')
-            git fetch --no-tags origin "$base_sha"
+            git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+              fetch --no-tags origin "$base_sha"
             tier=$(.factory/run risk_gate --base "$base_sha" --head factory-pr-head --format json | python -c 'import json, sys; print(json.load(sys.stdin)["tier"])')
             echo "PR #$pr: $tier (base branch policy)"
 
