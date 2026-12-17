@@ -18,12 +18,20 @@
 #               For tier-2, the second-opinion job also tries the direct merge, covering the
 #               case where the review finishes after factory-ci.
 #
+# Kanvas sync: when a factory/<TASK-ID> pull request is merged, its task is marked done in
+# kanvas.json on the default branch (commit "chore(kanvas): mark <TASK-ID> done after PR #<n>
+# [skip ci]"). A merge by a person triggers the sync-kanvas job (pull_request_target: closed).
+# Merges made with GITHUB_TOKEN start no workflow, so the jobs that merge also run the sync, and
+# direct-merge catches up any merged factory PR whose task is not done yet. Repositories without
+# kanvas.json are skipped. Commit identity: the FACTORY_GIT_NAME and FACTORY_GIT_EMAIL repository
+# variables, or else the repository owner's GitHub noreply address.
+#
 # Secrets for tier-2: OCR_LLM_URL, OCR_LLM_TOKEN, OCR_LLM_MODEL (plus OCR_USE_ANTHROPIC if applicable).
 name: factory-gate
 
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
   workflow_run:
     workflows: [factory-ci]
     types: [completed]
@@ -39,6 +47,7 @@ jobs:
   classify:
     if: >-
       github.event_name == 'pull_request_target' &&
+      github.event.action != 'closed' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !github.event.pull_request.draft
     runs-on: ubuntu-latest
@@ -157,6 +166,9 @@ jobs:
       OCR_LLM_TOKEN: ${{ secrets.OCR_LLM_TOKEN }}
       OCR_LLM_MODEL: ${{ secrets.OCR_LLM_MODEL }}
       OCR_USE_ANTHROPIC: ${{ secrets.OCR_USE_ANTHROPIC }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+      FACTORY_GIT_NAME: ${{ vars.FACTORY_GIT_NAME || github.repository_owner }}
+      FACTORY_GIT_EMAIL: ${{ vars.FACTORY_GIT_EMAIL || format('{0}+{1}@users.noreply.github.com', github.repository_owner_id, github.repository_owner) }}
     steps:
       - name: Trusted code (base branch)
         uses: actions/checkout@v5
@@ -203,6 +215,11 @@ jobs:
           tier=$(cd base && .factory/run risk_gate --base "$BASE_SHA" --head factory-pr-head --format json | python -c 'import json, sys; print(json.load(sys.stdin)["tier"])')
           if [ "$tier" != "tier-2-review" ]; then echo "Re-classified as $tier, not merging here."; exit 0; fi
           gh pr merge "$PR" --repo "$REPO" --squash --match-head-commit "$head" --delete-branch
+      # A merge made with GITHUB_TOKEN does not trigger sync-kanvas, so sync the board here.
+      - name: Sync Kanvas after the merge
+        if: needs.classify.outputs.auto_merge_setting != 'true'
+        working-directory: base
+        run: if [ -x .factory/sync-kanvas ]; then .factory/sync-kanvas "$BASE_REF" "$PR"; fi
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -249,6 +266,8 @@ jobs:
       REPO: ${{ github.repository }}
       RUN_SHA: ${{ github.event.workflow_run.head_sha }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      FACTORY_GIT_NAME: ${{ vars.FACTORY_GIT_NAME || github.repository_owner }}
+      FACTORY_GIT_EMAIL: ${{ vars.FACTORY_GIT_EMAIL || format('{0}+{1}@users.noreply.github.com', github.repository_owner_id, github.repository_owner) }}
     steps:
       - name: Trusted code (default branch)
         uses: actions/checkout@v5
@@ -307,6 +326,44 @@ jobs:
             gh pr merge "$pr" --repo "$REPO" --squash --match-head-commit "$head" --delete-branch
             echo "PR #$pr merged (squash) at $head."
           done
+      # Merges made with GITHUB_TOKEN (above, the second-opinion job, or GitHub auto-merge enabled
+      # by this workflow) start no workflow, so catch up every recently merged factory PR here.
+      - name: Sync Kanvas with merged factory pull requests
+        run: if [ -x .factory/sync-kanvas ]; then .factory/sync-kanvas "$DEFAULT_BRANCH"; fi
+
+  # Marks the task of a merged factory/<TASK-ID> pull request as done in kanvas.json.
+  # Runs the default branch's own code (never the PR's) and pushes a [skip ci] commit.
+  sync-kanvas:
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.head.ref, 'factory/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+      FACTORY_GIT_NAME: ${{ vars.FACTORY_GIT_NAME || github.repository_owner }}
+      FACTORY_GIT_EMAIL: ${{ vars.FACTORY_GIT_EMAIL || format('{0}+{1}@users.noreply.github.com', github.repository_owner_id, github.repository_owner) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Mark the task done in kanvas.json
+        run: |
+          if [ ! -f kanvas.json ]; then echo "No kanvas.json: nothing to sync."; exit 0; fi
+          if [ ! -x .factory/sync-kanvas ]; then echo "No .factory/sync-kanvas: run bootstrap --update."; exit 0; fi
+          .factory/sync-kanvas "$BASE_REF" "$PR" | tee -a "$GITHUB_STEP_SUMMARY"
 
   human-signature:
     needs: classify
@@ -316,4 +373,4 @@ jobs:
       - name: Requires human sign-off
         run: |
           echo "### tier-3-human: this PR does not merge on its own" >> "$GITHUB_STEP_SUMMARY"
-          echo "Review it, merge it yourself, and accept the task in Kanvas (review -> done)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Review it and merge it yourself: the sync-kanvas job then marks the task done in Kanvas." >> "$GITHUB_STEP_SUMMARY"

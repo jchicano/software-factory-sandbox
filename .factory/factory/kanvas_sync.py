@@ -4,7 +4,10 @@ Reading (without touching the file): validate the board with the same rules as
 `kanvas.py check`, list unblocked tasks, and extract a task's contract.
 Writing: always through the official Kanvas CLI (`batch`, `start`, `finish`,
 `note`), which enforces the workflow and rejects invalid moves. Kanvas forbids
-editing `kanvas.json` by hand, and this module respects that.
+editing `kanvas.json` by hand, and this module respects that. The one move the CLI
+leaves to the human, accepting a task as `done`, is what a merged pull request
+means for the factory: `mark-merged` makes it with the project's own Kanvas code
+(its lock, atomic write, and serialization), so the file stays exactly as Kanvas writes it.
 
 Each task's contract travels in its description, in a `factory-contract` block:
 
@@ -19,6 +22,7 @@ Each task's contract travels in its description, in a `factory-contract` block:
     python -m factory.kanvas_sync start QA-02 --plan "Plan: ..."
     python -m factory.kanvas_sync finish QA-02 --summary-file summary.md
     python -m factory.kanvas_sync note QA-02 "Blocked: ..."
+    python -m factory.kanvas_sync mark-merged --branch factory/QA-02 --pr 7 --sha 3a5d1f3
 """
 
 from __future__ import annotations
@@ -30,8 +34,11 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from datetime import datetime, timezone
+from importlib import util as importlib_util
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from factory.contract import Contract, ContractError, load_contract, parse_contract
@@ -43,6 +50,10 @@ ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\d+$")
 PREFIX_RE = re.compile(r"^[A-Z][A-Z0-9]{0,5}$")
 CONTRACT_RE = re.compile(r"```factory-contract\s*\n(.*?)\n```", re.S)
 AGENT_NAME = "opencode"
+MERGE_AGENT = "factory"
+BRANCH_PREFIX = "factory/"
+TASK_IN_BRANCH_RE = re.compile(r"^factory/([A-Za-z][A-Za-z0-9]*-\d+)(?:$|[-_./])")
+TASK_IN_TITLE_RE = re.compile(r"^\s*\[?([A-Za-z][A-Za-z0-9]*-\d+)\]?\s*:")
 
 Task = dict[str, Any]
 Board = dict[str, Any]
@@ -289,6 +300,90 @@ def run_kanvas(board_path: Path, args: Sequence[str], stdin: str | None = None) 
     return result.stdout
 
 
+def task_id_from_pr(branch: str, title: str = "") -> str | None:
+    """The task a pull request delivers: `factory/QA-02` (or `factory/QA-02-docs`), else a title
+    that starts with the id (`QA-02: ...`). Only `factory/` branches count, so unrelated PRs never move a task."""
+    if not branch.startswith(BRANCH_PREFIX):
+        return None
+    match = TASK_IN_BRANCH_RE.match(branch) or TASK_IN_TITLE_RE.match(title)
+    return match.group(1).upper() if match else None
+
+
+def load_project_kanvas(board_path: Path) -> ModuleType | None:
+    """The project's copy of the Kanvas CLI as a module, to write with its own lock and serializer."""
+    local = board_path.parent / ".agents" / "skills" / "kanvas" / "kanvas.py"
+    if not local.is_file():
+        return None
+    spec = importlib_util.spec_from_file_location("factory_project_kanvas", local)
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib_util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _write_board_fallback(board_path: Path, op: Callable[[Board], str | None]) -> str | None:
+    """Without the project's Kanvas copy: same JSON shape, written atomically."""
+    board = load_board(board_path)
+    result = op(board)
+    if result is not None:
+        tmp = board_path.with_name(f"{board_path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(board, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, board_path)
+    return result
+
+
+def mark_merged(board_path: Path, branch: str, pr: int, sha: str, title: str = "") -> str:
+    """Accept the task a merged PR delivered (`done` plus a note). Idempotent: anything else is a no-op.
+
+    Returns a one-line report. Never raises for "nothing to do": an unrelated branch, an unknown
+    task, or a task that is already done.
+    """
+    task_id = task_id_from_pr(branch, title)
+    if task_id is None:
+        return f"skip: {branch} does not name a task (expected factory/<TASK-ID>)"
+    short = sha[:7] if sha else "unknown"
+    text = f"Merged via PR #{pr} ({short})."
+
+    def op(board: Board) -> str | None:
+        task = task_map(board).get(task_id)
+        if task is None or task.get("state") == "done":
+            return None
+        previous = task.get("state", "todo")
+        task["state"] = "done"
+        task.setdefault("notes", []).append({"at": _utc_now(), "by": MERGE_AGENT, "text": text})
+        return str(previous)
+
+    kanvas = load_project_kanvas(board_path)
+    if kanvas is not None:
+
+        def kanvas_op(board: Board) -> str | None:
+            result = op(board)
+            if result is None:
+                raise _NoChange
+            return result
+
+        try:
+            previous = kanvas.mutate(str(board_path), kanvas_op)
+        except _NoChange:
+            previous = None
+    else:
+        previous = _write_board_fallback(board_path, op)
+
+    if previous is None:
+        task = task_map(load_board(board_path)).get(task_id)
+        return f"skip: {task_id} is already done" if task else f"skip: {task_id} is not on the board"
+    return f"marked {task_id} done ({previous} -> done) after PR #{pr} ({short})"
+
+
+class _NoChange(Exception):
+    """Aborts a Kanvas mutation so nothing is written when there is nothing to change."""
+
+
 def _row(task: Task, cover: dict[str, str]) -> dict[str, Any]:
     try:
         contract = extract_contract(task)
@@ -330,7 +425,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     n = sub.add_parser("note", help="append a note (via kanvas note)")
     n.add_argument("id")
     n.add_argument("text")
+    m = sub.add_parser("mark-merged", help="mark the task of a merged factory/<TASK-ID> PR as done (idempotent)")
+    m.add_argument("--branch", required=True, help="head branch of the merged PR, e.g. factory/QA-02")
+    m.add_argument("--pr", type=int, required=True)
+    m.add_argument("--sha", default="", help="merge commit")
+    m.add_argument("--title", default="", help="PR title, used when the branch is factory/<anything>")
     args = parser.parse_args(argv)
+
+    if args.cmd == "mark-merged":
+        return _main_mark_merged(args)
 
     try:
         board_path = args.board or find_board()
@@ -391,6 +494,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (BoardError, ContractError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+
+
+def _main_mark_merged(args: argparse.Namespace) -> int:
+    """No board means the project does not use Kanvas: nothing to do, and not an error."""
+    try:
+        board_path = args.board or find_board()
+    except BoardError:
+        print("skip: no kanvas.json; this project does not use Kanvas")
+        return 0
+    if not board_path.is_file():
+        print(f"skip: {board_path} does not exist")
+        return 0
+    try:
+        print(mark_merged(board_path, args.branch, args.pr, args.sha, args.title))
+        errors, _ = validate_board(load_board(board_path))
+    except (BoardError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    for msg in errors:
+        print(f"error: {msg}", file=sys.stderr)
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
