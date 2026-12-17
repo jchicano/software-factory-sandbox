@@ -52,3 +52,23 @@ def test_credit_limit_is_inclusive(service: OrderService) -> None:
     service.create_order("O-1", "C-2")
     service.add_line("O-1", "FREE", 1, 0)
     assert service.confirm("O-1").status is OrderStatus.CONFIRMED
+
+
+def test_available_credit_subtracts_outstanding_orders(service: OrderService) -> None:
+    assert service.available_credit_cents("C-1") == 10_000
+    service.create_order("O-1", "C-1")
+    service.add_line("O-1", "A", 4, 1000)  # 4840 with VAT
+    service.confirm("O-1")
+    assert service.available_credit_cents("C-1") == 5160
+
+
+def test_available_credit_counts_vat(service: OrderService) -> None:
+    service.create_order("O-1", "C-1")
+    service.add_line("O-1", "A", 1, 8264)  # 9999 with VAT
+    service.confirm("O-1")
+    assert service.available_credit_cents("C-1") == 1
+
+
+def test_available_credit_for_unknown_customer_is_rejected(service: OrderService) -> None:
+    with pytest.raises(DomainError, match="unknown"):
+        service.available_credit_cents("C-9")

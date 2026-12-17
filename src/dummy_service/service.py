@@ -32,6 +32,12 @@ class OrderService:
     def outstanding_cents(self, customer_id: str) -> int:
         return sum(o.total_cents for o in self._repo.by_customer(customer_id) if o.is_outstanding)
 
+    def available_credit_cents(self, customer_id: str) -> int:
+        """Credit the customer can still use: their limit minus outstanding orders, never below zero."""
+        if customer_id not in self._limits:
+            raise DomainError(f"unknown customer: {customer_id}")
+        return max(0, self._limits[customer_id] - self.outstanding_cents(customer_id))
+
     def confirm(self, order_id: str) -> Order:
         order = self._repo.get(order_id)
         limit = self._limits[order.customer_id]
