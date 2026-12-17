@@ -40,21 +40,31 @@ def _severity(result: dict[str, Any]) -> str:
     return LEVEL_TO_SEVERITY.get(str(result.get("level", "warning")).lower(), "medium")
 
 
+def _dict(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _location(result: dict[str, Any]) -> str:
-    for loc in result.get("locations") or []:
-        phys = loc.get("physicalLocation", {}) if isinstance(loc, dict) else {}
-        uri = phys.get("artifactLocation", {}).get("uri", "?")
-        line = phys.get("region", {}).get("startLine")
+    locations = result.get("locations")
+    for loc in locations if isinstance(locations, list) else []:
+        phys = _dict(_dict(loc).get("physicalLocation"))
+        uri = _dict(phys.get("artifactLocation")).get("uri", "?")
+        line = _dict(phys.get("region")).get("startLine")
         return f"{uri}:{line}" if line else str(uri)
     return "?"
 
 
 def parse_sarif(data: object) -> list[Finding]:
+    """Findings of every run. Fails closed: a report that cannot prove the review ran is an error."""
     if not isinstance(data, dict) or not isinstance(data.get("runs"), list):
         raise ValueError("not a SARIF report (missing 'runs')")
+    if not data["runs"]:
+        raise ValueError("SARIF report has no runs: the review did not run")
     findings: list[Finding] = []
-    for run in data["runs"]:
-        for result in run.get("results") or []:
+    for i, run in enumerate(data["runs"]):
+        if not isinstance(run, dict) or not isinstance(run.get("results"), list):
+            raise ValueError(f"SARIF run {i} has no 'results' list: the review did not complete")
+        for result in run["results"]:
             if not isinstance(result, dict):
                 continue
             message = result.get("message", {})
