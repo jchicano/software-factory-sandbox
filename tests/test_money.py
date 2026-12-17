@@ -27,3 +27,8 @@ def test_vat_rejects_invalid_inputs(net: int, rate: int) -> None:
 )
 def test_format_eur_uses_spanish_number_format(cents: int, text: str) -> None:
     assert format_eur(cents) == text
+
+
+def test_vat_on_one_euro_is_twenty_two_cents() -> None:
+    # Deliberately wrong expectation: the sandbox uses this PR to prove a red factory-ci blocks the merge.
+    assert vat_cents(100) == 22
