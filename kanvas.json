@@ -40,27 +40,37 @@
     {
       "id": "QA-02",
       "title": "Document the order business rules",
-      "state": "todo",
+      "state": "done",
       "group": "QA",
-      "deps": [
-        "QA-01"
-      ],
+      "deps": ["QA-01"],
       "at": "2026-12-17T09:00:27Z",
       "by": "opencode-discover",
-      "desc": "Anyone, person or agent, can understand the order rules without reading the code\n\n- **Output:** docs/business-rules.md with every rule linked to the test that covers it\n- **Risk:** `tier-1-auto`\n- **Done when:** cmd: make check; check: every rule in docs/business-rules.md links to a test that exists\n\n```factory-contract\n{\"goal\": \"Anyone, person or agent, can understand the order rules without reading the code\", \"inputs\": [\"src/dummy_service/domain.py\", \"src/dummy_service/service.py\", \"tests/\"], \"output\": \"docs/business-rules.md with every rule linked to the test that covers it\", \"constraints\": [\"Documentation only\", \"Every rule cites an existing test; if one is missing, note it as a gap and do not invent it\"], \"done_when\": [\"cmd: make check\", \"check: every rule in docs/business-rules.md links to a test that exists\"], \"reversibility_tier\": \"tier-1-auto\"}\n```"
+      "desc": "Anyone, person or agent, can understand the order rules without reading the code\n\n- **Output:** docs/business-rules.md with every rule linked to the test that covers it\n- **Risk:** `tier-1-auto`\n- **Done when:** cmd: make check; check: every rule in docs/business-rules.md links to a test that exists\n\n```factory-contract\n{\"goal\": \"Anyone, person or agent, can understand the order rules without reading the code\", \"inputs\": [\"src/dummy_service/domain.py\", \"src/dummy_service/service.py\", \"tests/\"], \"output\": \"docs/business-rules.md with every rule linked to the test that covers it\", \"constraints\": [\"Documentation only\", \"Every rule cites an existing test; if one is missing, note it as a gap and do not invent it\"], \"done_when\": [\"cmd: make check\", \"check: every rule in docs/business-rules.md links to a test that exists\"], \"reversibility_tier\": \"tier-1-auto\"}\n```",
+      "notes": [
+        {
+          "at": "2026-12-17T16:07:35Z",
+          "by": "factory",
+          "text": "Merged via PR #1 (3a5d1f3)."
+        }
+      ]
     },
     {
       "id": "QA-03",
       "title": "Property tests for order totals",
-      "state": "todo",
+      "state": "done",
       "group": "QA",
-      "deps": [
-        "QA-02"
-      ],
+      "deps": ["QA-02"],
       "yolo": true,
       "at": "2026-12-17T09:00:27Z",
       "by": "opencode-discover",
-      "desc": "Guarantee that total = subtotal + VAT and that adding lines never lowers the total, for any combination\n\n- **Output:** tests/test_totals_properties.py with deterministically generated cases (fixed seed, no new dependencies)\n- **Risk:** `tier-1-auto`\n- **Done when:** cmd: make check; cmd: python -m pytest tests/test_totals_properties.py -q\n\n```factory-contract\n{\"goal\": \"Guarantee that total = subtotal + VAT and that adding lines never lowers the total, for any combination\", \"inputs\": [\"src/dummy_service/domain.py\", \"docs/business-rules.md\"], \"output\": \"tests/test_totals_properties.py with deterministically generated cases (fixed seed, no new dependencies)\", \"constraints\": [\"Tests only\", \"No new dependencies\", \"Do not edit existing tests\"], \"done_when\": [\"cmd: make check\", \"cmd: python -m pytest tests/test_totals_properties.py -q\"], \"reversibility_tier\": \"tier-1-auto\"}\n```"
+      "desc": "Guarantee that total = subtotal + VAT and that adding lines never lowers the total, for any combination\n\n- **Output:** tests/test_totals_properties.py with deterministically generated cases (fixed seed, no new dependencies)\n- **Risk:** `tier-1-auto`\n- **Done when:** cmd: make check; cmd: python -m pytest tests/test_totals_properties.py -q\n\n```factory-contract\n{\"goal\": \"Guarantee that total = subtotal + VAT and that adding lines never lowers the total, for any combination\", \"inputs\": [\"src/dummy_service/domain.py\", \"docs/business-rules.md\"], \"output\": \"tests/test_totals_properties.py with deterministically generated cases (fixed seed, no new dependencies)\", \"constraints\": [\"Tests only\", \"No new dependencies\", \"Do not edit existing tests\"], \"done_when\": [\"cmd: make check\", \"cmd: python -m pytest tests/test_totals_properties.py -q\"], \"reversibility_tier\": \"tier-1-auto\"}\n```",
+      "notes": [
+        {
+          "at": "2026-12-17T16:07:35Z",
+          "by": "factory",
+          "text": "Merged via PR #5 (5986d1f)."
+        }
+      ]
     },
     {
       "id": "FT-01",
@@ -76,9 +86,7 @@
       "title": "Per-customer credit limits from configuration",
       "state": "todo",
       "group": "FT",
-      "deps": [
-        "FT-01"
-      ],
+      "deps": ["FT-01"],
       "at": "2026-12-17T09:00:27Z",
       "by": "opencode-discover",
       "desc": "Load credit limits from a JSON file instead of passing them in code\n\n- **Output:** Validated limit loader + tests for invalid files\n- **Risk:** `tier-2-review`\n- **Done when:** cmd: make check; check: a file with a negative limit is rejected, naming the customer\n\n```factory-contract\n{\"goal\": \"Load credit limits from a JSON file instead of passing them in code\", \"inputs\": [\"src/dummy_service/service.py\"], \"output\": \"Validated limit loader + tests for invalid files\", \"constraints\": [\"No new dependencies\", \"Clear errors naming the customer and the invalid field\"], \"done_when\": [\"cmd: make check\", \"check: a file with a negative limit is rejected, naming the customer\"], \"reversibility_tier\": \"tier-2-review\"}\n```"
@@ -88,9 +96,7 @@
       "title": "Persist orders in SQLite with an initial migration",
       "state": "proposed",
       "group": "DB",
-      "deps": [
-        "FT-02"
-      ],
+      "deps": ["FT-02"],
       "at": "2026-12-17T09:00:27Z",
       "by": "opencode-discover",
       "desc": "Orders survive a service restart\n\n- **Output:** SqliteOrderRepository + migrations/001_orders.sql + tests against a temporary database\n- **Risk:** `tier-3-human`\n- **Done when:** cmd: make check; check: create an order, restart the service, and read it back\n\n```factory-contract\n{\"goal\": \"Orders survive a service restart\", \"inputs\": [\"src/dummy_service/repository.py\"], \"output\": \"SqliteOrderRepository + migrations/001_orders.sql + tests against a temporary database\", \"constraints\": [\"The domain does not import sqlite3 (the architecture rule checks this)\", \"The migration is additive only\"], \"done_when\": [\"cmd: make check\", \"check: create an order, restart the service, and read it back\"], \"reversibility_tier\": \"tier-3-human\"}\n```"
