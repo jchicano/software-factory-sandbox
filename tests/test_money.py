@@ -1,6 +1,6 @@
 import pytest
 
-from dummy_service.money import format_eur, vat_cents
+from dummy_service.money import format_eur, gross_cents, vat_cents
 
 
 @pytest.mark.parametrize(
@@ -27,3 +27,7 @@ def test_vat_rejects_invalid_inputs(net: int, rate: int) -> None:
 )
 def test_format_eur_uses_spanish_number_format(cents: int, text: str) -> None:
     assert format_eur(cents) == text
+
+
+def test_gross_cents_adds_vat() -> None:
+    assert gross_cents(100) == 121

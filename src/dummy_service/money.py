@@ -22,3 +22,8 @@ def format_eur(cents: int) -> str:
     sign = "-" if cents < 0 else ""
     euros, rest = divmod(abs(cents), 100)
     return f"{sign}{euros:,}".replace(",", ".") + f",{rest:02d} €"
+
+
+def gross_cents(net_cents: int, rate_basis_points: int = VAT_RATE_BASIS_POINTS) -> int:
+    """Net amount plus VAT, in integer cents."""
+    return net_cents + vat_cents(net_cents, rate_basis_points)
