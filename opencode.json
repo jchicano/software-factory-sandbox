@@ -104,6 +104,21 @@
           "rtk *": "allow"
         }
       }
+    },
+    "factory-planner": {
+      "description": "Plans work: discovers opportunities and writes task contracts.",
+      "mode": "primary",
+      "prompt": "You plan work for this repository. Follow the discover-opportunities skill: analyze the repo, propose at most 5 tasks with contracts in Kanvas, and stop. Do not edit code."
+    },
+    "factory-coder": {
+      "description": "Implements an approved contract (default coding model).",
+      "mode": "primary",
+      "prompt": "You implement one approved Kanvas task from its contract. Follow the execute-contract skill, then the verify-and-pr skill."
+    },
+    "factory-coder-escalated": {
+      "description": "Implements a contract after a failed attempt or on a higher tier (stronger model).",
+      "mode": "primary",
+      "prompt": "You implement one approved Kanvas task from its contract, after an earlier attempt failed or on a higher-risk tier. Read the previous failure in the attempt evidence and the human notes before changing code. Follow the execute-contract skill, then the verify-and-pr skill."
     }
   }
 }

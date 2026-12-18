@@ -12,6 +12,12 @@ rtk bypass make check
 ```
 Also run every `cmd:` in the contract with `rtk bypass` and save a short summary of the output (last lines, result) in `.factory/work/<ID>/evidence.md`. Every `check:` needs its evidence: command + output, or a screenshot.
 
+Check that the tests were not weakened, and record the outcome of the attempt:
+```bash
+.factory/run judge_check --base "$base" --command "make check"
+.factory/run attempts record <ID> --status passed     # or --status failed with the failure
+```
+
 ## 2. Computed risk, not declared risk
 ```bash
 base=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD || echo origin/master)
@@ -24,7 +30,19 @@ If the result is `tier-3-human` and the contract said otherwise, say so in the P
 ```bash
 ocr review --from "$base" --audience agent
 ```
-(or `/ocr-review` inside OpenCode, or the `factory-reviewer` subagent). Fix `high`/`critical` findings and go back to step 1. For findings you dismiss, give the reason in the PR. In CI, the gate repeats this review for tier-2 and blocks auto-merge if any remain.
+(or `/ocr-review` inside OpenCode, or the `factory-reviewer` subagent). The reviewer uses the model from `.factory/run model_routing select --role reviewer`, which should differ from the coder model so the second opinion is independent. Fix `high`/`critical` findings and go back to step 1. For findings you dismiss, give the reason in the PR. In CI, the gate repeats this review for tier-2 and blocks auto-merge if any remain.
+
+Ask the independent reviewer to answer every `done_when` criterion on its own line, then give a final verdict:
+```text
+FACTORY_CRITERION 1: PASS - <evidence>
+FACTORY_CRITERION 2: FAIL - <what is missing>
+FACTORY_REVIEW: FAIL
+```
+Check it, fail-closed:
+```bash
+.factory/run review_check --contract .factory/work/<ID>/contract.json --review .factory/work/<ID>/review.txt --task <ID>
+```
+A missing criterion, a missing final verdict, or any FAIL fails the review. The task is then marked "waiting for the human" on the board with the reason; fix it or stop.
 
 ## 4. A PR with evidence
 ```bash
@@ -32,6 +50,8 @@ git push -u origin factory/<ID>
 gh pr create --base "${base#origin/}" --head factory/<ID> --title "<ID>: <title>" --body-file .factory/work/<ID>/pr.md
 ```
 `pr.md` contains, in this order: what changes for the user; the tier and reasons from `risk_gate`; the `done_when` criteria with their evidence; OCR findings and what was done about them. The gate adds the `factory:tier-*` label in CI. Never run `gh pr merge`: the gate or the human decides the merge.
+
+Before opening a PR, run `.factory/run recover <ID>`: if a PR for this branch already exists (a previous session opened it before crashing), do not open another one.
 
 ## 5. Kanvas
 ```bash

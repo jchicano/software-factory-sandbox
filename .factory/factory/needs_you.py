@@ -3,9 +3,16 @@
 From the Kanvas board (`kanvas.json`):
 - proposals waiting for approval (`proposed`),
 - finished work waiting for review (`review`),
-- work in progress with no update for `--stale-days` (default 3).
+- work in progress with no update for `--stale-days` (default 3),
+- tasks whose agent is waiting for your answer (a Kanvas question),
+- tasks the loop stopped: stalled (the same failure twice), out of time or attempts
+  (budget), blocked, or waiting on crash recovery (`.factory/state/attempts/`),
+- deliveries a crash left half done (an open PR whose task is still in progress, or two
+  open PRs for one task), when the pull requests are read.
 
 From open pull requests (via `gh pr list`, or `--prs-json` for offline runs and tests):
+- PRs rejected by test integrity (a failed `test-integrity` check),
+- PRs whose checks failed,
 - `factory:tier-3-human` PRs, which only a human can merge,
 - `factory:tier-2-review` PRs that are stuck (failing checks, conflicts) or older than `--stale-days`,
 - any other factory PR (`factory:*` label or `factory/*` branch) that is stuck or stale.
@@ -21,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -32,8 +40,11 @@ from typing import Any
 
 from factory.kanvas_sync import BoardError, find_board, load_board
 
-PR_FIELDS = "number,title,url,headRefName,labels,createdAt,updatedAt,isDraft,mergeStateStatus"
+PR_FIELDS = "number,title,url,headRefName,labels,createdAt,updatedAt,isDraft,mergeStateStatus,statusCheckRollup"
 STUCK_STATES = frozenset({"BLOCKED", "DIRTY", "UNSTABLE", "BEHIND"})
+FAILED_CONCLUSIONS = frozenset({"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"})
+FAILED_STATES = frozenset({"FAILURE", "ERROR"})
+INTEGRITY_LABEL = "factory:test-integrity-failed"
 TIER2 = "factory:tier-2-review"
 TIER3 = "factory:tier-3-human"
 NOTHING = "Nothing needs your attention right now."
@@ -103,8 +114,53 @@ def board_items(board: dict[str, Any], now: datetime, stale_days: int) -> list[I
             items.append(Item("approve", task["id"], title, "proposal waiting for your approval", age, stale))
         elif state == "review":
             items.append(Item("review", task["id"], title, "finished work waiting for your review", age, stale))
+        elif state == "doing" and open_question(task):
+            items.append(
+                Item("question", task["id"], title, "waiting for your answer: " + open_question(task), age, stale)
+            )
         elif state == "doing" and stale:
             items.append(Item("stalled", task["id"], title, f"in progress with no update for {age} days", age, True))
+    return items
+
+
+def open_question(task: dict[str, Any]) -> str:
+    """The question an agent asked on a task in progress, while it waits (same rule as Kanvas)."""
+    notes = task.get("notes")
+    if task.get("state") != "doing" or not isinstance(notes, list) or not notes:
+        return ""
+    last = notes[-1]
+    if not isinstance(last, dict) or last.get("by") == "human":
+        return ""
+    text = str(last.get("text", ""))
+    return text[len("Question:") :].strip()[:300] if text.startswith("Question:") else ""
+
+
+STOPPED_LABELS = {
+    "stall": "stalled: the same failure happened twice in a row",
+    "budget": "out of time budget",
+    "attempts": "out of attempts",
+    "blocked": "blocked: the agent needs a decision",
+}
+
+
+def stopped_items(root: Path, board: dict[str, Any] | None, answered: set[str] | None = None) -> list[Item]:
+    """Tasks the loop stopped, from the persisted attempt state."""
+    from factory.attempts import all_records
+
+    tasks = (board or {}).get("tasks", [])
+    titles = {str(t.get("id", "")).upper(): str(t.get("title", "")) for t in tasks}
+    states = {str(t.get("id", "")).upper(): t.get("state") for t in tasks}
+    items = []
+    for record in all_records(root):
+        stopped = record.get("stopped")
+        task = str(record.get("task", "")).upper()
+        if not isinstance(stopped, dict) or states.get(task) in ("done", "review"):
+            continue
+        if answered and task in answered:
+            continue
+        decision = str(stopped.get("decision", ""))
+        why = str(stopped.get("reason", "")) or STOPPED_LABELS.get(decision, decision)
+        items.append(Item("stopped", task, titles.get(task, ""), why))
     return items
 
 
@@ -115,6 +171,20 @@ def _labels(pr: dict[str, Any]) -> list[str]:
         name = label.get("name") if isinstance(label, dict) else label
         if isinstance(name, str):
             out.append(name)
+    return out
+
+
+def failed_checks(pr: dict[str, Any]) -> list[tuple[str, str]]:
+    """(name, link) of the checks that failed on the PR head, from `statusCheckRollup`."""
+    rollup = pr.get("statusCheckRollup")
+    out: list[tuple[str, str]] = []
+    for check in rollup if isinstance(rollup, list) else []:
+        if not isinstance(check, dict):
+            continue
+        conclusion = str(check.get("conclusion") or check.get("state") or "").upper()
+        if conclusion in FAILED_CONCLUSIONS or conclusion in FAILED_STATES:
+            name = str(check.get("name") or check.get("context") or "check")
+            out.append((name, str(check.get("detailsUrl") or check.get("targetUrl") or "")))
     return out
 
 
@@ -132,6 +202,26 @@ def pr_items(prs: Sequence[dict[str, Any]], now: datetime, stale_days: int) -> l
         stuck = merge_state in STUCK_STATES
         ref, title, url = f"#{pr.get('number')}", str(pr.get("title", "")), str(pr.get("url", ""))
         problem = f"merge state {merge_state.lower()}" if stuck else f"open for {age} days"
+        failed = failed_checks(pr)
+        if INTEGRITY_LABEL in labels or any("integrity" in name.lower() for name, _ in failed):
+            link = next((u for name, u in failed if "integrity" in name.lower() and u), url)
+            items.append(
+                Item(
+                    "integrity",
+                    ref,
+                    title,
+                    "test integrity rejected this PR: its tests do not prove the change or were weakened "
+                    "(see the factory-gate comment for the reason)",
+                    age,
+                    stale,
+                    link,
+                )
+            )
+            continue
+        if failed:
+            names = ", ".join(name for name, _ in failed)
+            items.append(Item("ci-failed", ref, title, f"checks failed: {names}", age, stale, failed[0][1] or url))
+            continue
         if TIER3 in labels:
             items.append(Item("sign-off", ref, title, "tier-3: only a human can merge it", age, stale, url))
         elif TIER2 in labels:
@@ -167,7 +257,13 @@ def _pr_list(data: object) -> list[dict[str, Any]]:
 SECTIONS = (
     ("approve", "Proposals to approve"),
     ("review", "Finished work to review"),
+    ("question", "Questions waiting for your answer"),
+    ("recovery", "Deliveries interrupted by a crash"),
+    ("resume", "Answered by you, waiting for the agent to resume"),
+    ("stopped", "Tasks the loop stopped (stalled, out of budget, blocked)"),
     ("stalled", "Stalled in progress"),
+    ("integrity", "Pull requests rejected by test integrity"),
+    ("ci-failed", "Pull requests with failing checks"),
     ("sign-off", "Pull requests that need your sign-off (tier-3)"),
     ("tier-2", "Tier-2 pull requests that are stuck or stale"),
     ("factory-pr", "Other factory pull requests that are stuck or stale"),
@@ -196,15 +292,105 @@ def render_markdown(digest: Digest, stale_days: int) -> str:
     return "\n".join(lines) + "\n"
 
 
+TASK_IN_BRANCH_RE = re.compile(r"^factory/([A-Za-z][A-Za-z0-9]*-\d+)(?:-|$)")
+
+
+def recovery_items(board: dict[str, Any], prs: list[dict[str, Any]]) -> list[Item]:
+    """Deliveries a crash left half done, read from the board and the open PRs.
+
+    A session can die after opening the PR but before handing the task over: the PR is open
+    while the task is still in progress. Two open PRs for the same task are a duplicate delivery.
+    """
+    states = {str(t.get("id", "")).upper(): str(t.get("state", "")) for t in board.get("tasks", [])}
+    titles = {str(t.get("id", "")).upper(): str(t.get("title", "")) for t in board.get("tasks", [])}
+    by_task: dict[str, list[dict[str, Any]]] = {}
+    for pr in prs:
+        match = TASK_IN_BRANCH_RE.match(str(pr.get("headRefName", "")))
+        if match and not pr.get("isDraft"):
+            by_task.setdefault(match.group(1).upper(), []).append(pr)
+    items = []
+    for task, task_prs in sorted(by_task.items()):
+        url = str(task_prs[0].get("url", ""))
+        numbers = ", ".join(f"#{p.get('number')}" for p in task_prs)
+        if len(task_prs) > 1:
+            items.append(
+                Item(
+                    "recovery", task, titles.get(task, ""), f"more than one open PR for this task ({numbers})", url=url
+                )
+            )
+        elif states.get(task) == "doing":
+            items.append(
+                Item(
+                    "recovery",
+                    task,
+                    titles.get(task, ""),
+                    f"PR {numbers} is open but the task is still in progress: the delivery was interrupted; "
+                    f"run recover {task} --apply to hand it over",
+                    url=url,
+                )
+            )
+    return items
+
+
+def resume_items(root: Path, board_path: Path, board: dict[str, Any]) -> list[Item]:
+    """Tasks the human answered or sent back, waiting for the agent to pick them up again."""
+    from factory.feedback import actionable
+
+    try:
+        resume = actionable(root, board_path)["resume"]
+    except Exception:
+        return []
+    titles = {str(t.get("id", "")).upper(): str(t.get("title", "")) for t in board.get("tasks", [])}
+    items = []
+    for item in resume:
+        task_id = str(item["id"]).upper()
+        notes = item.get("notes") or []
+        quote = f': "{str(notes[-1]["text"]).strip()[:160]}"' if notes else ""
+        items.append(
+            Item(
+                "resume",
+                task_id,
+                titles.get(task_id, str(item.get("title", ""))),
+                f"you replied; waiting for the agent to resume on {item['branch']} ({item['reason']}){quote}",
+            )
+        )
+    return items
+
+
 def build(board_path: Path | None, prs: list[dict[str, Any]] | None, now: datetime, stale_days: int) -> Digest:
     digest = Digest()
     if board_path is None:
         digest.notes.append("Kanvas: no kanvas.json found, so the board was not checked.")
     else:
-        digest.items += board_items(load_board(board_path), now, stale_days)
+        board = load_board(board_path)
+        digest.items += board_items(board, now, stale_days)
+        root = board_path.parent
+        digest.items += resume_items(root, board_path, board)
+        answered = {i.ref for i in digest.items if i.kind == "resume"}
+        asked = {i.ref for i in digest.items if i.kind == "question"}
+        digest.items += [i for i in stopped_items(root, board, answered) if i.ref not in asked]
+        if prs is not None:
+            recovered = recovery_items(board, prs)
+            ids = {i.ref for i in recovered}
+            digest.items = [i for i in digest.items if not (i.kind in ("question", "stalled") and i.ref in ids)]
+            digest.items += recovered
+        digest.notes += doctor_notes(board_path)
     if prs is not None:
         digest.items += pr_items(prs, now, stale_days)
     return digest
+
+
+def doctor_notes(board: Path) -> list[str]:
+    """Broken project setup, as the doctor sees it, so the digest shows it without a separate command."""
+    try:
+        from factory.doctor import run_checks
+        from factory.loop_common import project_root
+
+        checks = run_checks(project_root(board), board)
+    except Exception as e:  # the digest must still be produced if the doctor cannot run
+        return [f"Doctor: could not run ({e})."]
+    setup = {"engine", "board", "lessons"}
+    return [f"Doctor: {c.name}: {c.detail}" for c in checks if c.status == "fail" and c.name in setup]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

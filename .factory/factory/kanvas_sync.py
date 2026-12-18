@@ -425,6 +425,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     n = sub.add_parser("note", help="append a note (via kanvas note)")
     n.add_argument("id")
     n.add_argument("text")
+    a = sub.add_parser("actionable", help="tasks ready to start, or to resume because the human replied")
+    a.add_argument("--json", action="store_true")
+    fb = sub.add_parser("feedback", help="unread human notes on a task")
+    fb.add_argument("id")
+    fb.add_argument("--json", action="store_true")
+    ak = sub.add_parser("ack", help="mark a task's unread human notes as read by the agent")
+    ak.add_argument("id")
     m = sub.add_parser("mark-merged", help="mark the task of a merged factory/<TASK-ID> PR as done (idempotent)")
     m.add_argument("--branch", required=True, help="head branch of the merged PR, e.g. factory/QA-02")
     m.add_argument("--pr", type=int, required=True)
@@ -434,6 +441,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.cmd == "mark-merged":
         return _main_mark_merged(args)
+    if args.cmd in ("actionable", "feedback", "ack"):
+        from factory import feedback
+
+        forwarded = ["--board", str(args.board)] if args.board else []
+        forwarded.append(args.cmd)
+        if getattr(args, "id", None):
+            forwarded.append(args.id)
+        if getattr(args, "json", False):
+            forwarded.append("--json")
+        return feedback.main(forwarded)
 
     try:
         board_path = args.board or find_board()

@@ -8,14 +8,59 @@ description: Autonomously carry out a task approved on the Kanvas board from its
 The contract is the only source of truth: if something is not in it, you do not do it. You work on a `factory/<ID>` branch inside your worktree.
 
 ## 0. Pick up the task
+First ask the board what is actionable. It lists tasks ready to start and tasks ready to
+**resume** because the human replied on the board or sent the task back from review, with the
+unread human notes:
 ```bash
+.factory/run kanvas_sync actionable
+```
+Prefer a task under "Ready to resume". Read every human note listed for it: it is the human's
+answer or change request, and it is part of the contract for this run. A task that the loop had
+stopped (STALL, BUDGET, BLOCKED) is unblocked by that reply, so `attempts start` works again
+with a fresh budget and attempt window; the earlier attempts stay in `.factory/runs/`.
+
+```bash
+.factory/run recover <ID>          # continue an interrupted delivery instead of starting over
 .factory/run kanvas_sync ready
 .factory/run kanvas_sync contract <ID> -o .factory/work/<ID>/contract.json
 .factory/run contract progress .factory/work/<ID>/contract.json -o .factory/work/<ID>/PROGRESS.md
-git switch -c factory/<ID>
+# Reuse the task branch when it already exists (resumed work); create it otherwise.
+git fetch origin "factory/<ID>" 2>/dev/null || true
+if git show-ref --verify --quiet refs/heads/factory/<ID>; then
+  git switch factory/<ID>
+elif git show-ref --verify --quiet refs/remotes/origin/factory/<ID>; then
+  git switch -c factory/<ID> --track origin/factory/<ID>
+else
+  git switch -c factory/<ID>
+fi
+# Only a task in todo is started; a resumed task in doing or review keeps its state.
 .factory/run kanvas_sync --as opencode start <ID> --plan "Plan: <2-3 lines>"
+.factory/run lessons list          # known failures and their checks
+```
+If `recover` reports `wait-for-gate`, `finish-task`, `sync-board`, or `done`, follow that step instead of redoing the work; `recover <ID> --apply` performs the safe ones.
+
+Choose the coding model for this attempt before starting it. The first attempt of a tier-1 task uses `models.coder`; a tier-2 or tier-3 task, or an attempt after a failed one, uses `models.coder_escalated` when it is configured:
+```bash
+.factory/run model_routing select --role coder --task <ID>
+```
+The output names the model and the OpenCode agent profile (`factory-coder` or `factory-coder-escalated`) and gives the reason. Record the model with the attempt so the evidence shows which model did the work.
+
+At the start of every attempt, and again before each full `make check`:
+```bash
+.factory/run attempts start <ID> --model "<model from model_routing, or omit for the OpenCode default>"   # exit 3: the task is stopped (stalled or out of budget); stop
+.factory/run attempts check <ID>   # exit 3: the time budget is spent; stop
 ```
 If the task has no contract or is ambiguous, do not guess: run `.factory/run kanvas_sync note <ID> "Question: ..."` and stop.
+
+When you resume a task, continue from its branch and its `PROGRESS.md`; do not start over.
+If the resumed task is in review, address the human notes on the same branch and push; the open
+PR updates by itself.
+
+When you have read and acted on the human notes, acknowledge them so they are not offered again:
+```bash
+.factory/run kanvas_sync ack <ID>
+```
+Any note you add to the task also marks earlier human notes as answered.
 
 ## 1. A contract with PASS/FAIL criteria
 The `done_when` entries are your criteria. Every `cmd:` must exit 0; every `check:` needs observable evidence on the real surface (running the CLI, calling the API, opening the UI), not your opinion. Before changing code, run every `cmd:` and record the baseline in `PROGRESS.md`.
@@ -29,13 +74,16 @@ Write the test that demonstrates the requested behavior and check that it **fail
 - One atomic commit per green increment: `git commit -m "<ID>: <what changes>"`. No co-author trailers.
 - Use `rtk` to read long output; for the final verdict on a failure, use `rtk bypass <command>` so you do not miss any detail.
 
-## 4. Stalling
-Record every failed attempt in the `PROGRESS.md` table. **The same failure twice in a row means stop.** No blind third attempt:
+## 4. Recording attempts, stalling, and budget
+After each full `make check` of an attempt, record the result. The loop keeps the history on disk, detects a repeated failure by itself, and posts the stop on the Kanvas board, so you never decide this by memory:
 ```bash
-.factory/run kanvas_sync --as opencode note <ID> "Blocked: <exact failure>. Tried: <A>, <B>. Need: <decision or information>."
-python .agents/skills/kanvas/kanvas.py pause <ID> -m "Stalled, see note" --as opencode
+.factory/run attempts record <ID> --status failed --kind tests --message "<first line of the failure>" --log .factory/work/<ID>/check.log
+.factory/run attempts record <ID> --status passed
+.factory/run attempts record <ID> --status blocked --message "<the decision you need>"
 ```
-Do the same if the contract requires something outside your permissions or outside its scope.
+Exit code 3 means the task is stopped: STALL (the same failure twice in a row), BUDGET (time or attempts spent), or BLOCKED. The task then shows "waiting for the human" on the board with the reason and the evidence path. **Stop there.** No blind third attempt.
+
+Record every failed attempt in the `PROGRESS.md` table as well. If the contract requires something outside your permissions or outside its scope, record it as `blocked`.
 
 ## 5. Wrap up
 When every `done_when` passes with evidence, continue with the `verify-and-pr` skill. Do not move the task to review before the PR exists.

@@ -7,12 +7,21 @@ description: Scan the repository and propose small tasks on the Kanvas board, ea
 
 Your output is **proposals** on the Kanvas board, never code. The human approves them on the board; you do not carry out anything you propose in this session.
 
+## 0. Model for planning
+Planning uses the planner model configured in `factory.policy.json` (`models.planner`):
+```bash
+.factory/run model_routing select --role planner
+```
+When the session runs through OpenCode, it should use the `factory-planner` agent profile, which carries that model. If no planner model is configured, the OpenCode default model is used.
+
 ## 1. Read the current state before proposing
 ```bash
 .factory/run kanvas_sync validate
 python .agents/skills/kanvas/kanvas.py status
 ```
 Do not propose anything already on the board (in any state) or anything a human rejected in the task notes.
+
+Read the lessons (`.factory/run lessons list`). Do not propose work that an active lesson already rules out, and cite the lesson or decision a proposal relies on in its constraints, for example "Based on L-002". Then run `.factory/run lessons check-candidates`: each lesson listed there keeps coming back and should become a deterministic check, which is a good proposal.
 
 ## 2. Look for evidence, not ideas
 Every proposal starts from something you can point to with a file:line or the output of a command:
