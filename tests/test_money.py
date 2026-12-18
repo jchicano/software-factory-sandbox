@@ -27,3 +27,8 @@ def test_vat_rejects_invalid_inputs(net: int, rate: int) -> None:
 )
 def test_format_eur_uses_spanish_number_format(cents: int, text: str) -> None:
     assert format_eur(cents) == text
+
+
+@pytest.mark.parametrize(("net", "rate", "expected"), [(500, 0, 0), (500, 10_000, 500)])
+def test_vat_zero_and_full_rate(net: int, rate: int, expected: int) -> None:
+    assert vat_cents(net, rate_basis_points=rate) == expected
